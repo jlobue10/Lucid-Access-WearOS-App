@@ -82,7 +82,7 @@ An older watch (Wear OS 3) has **Debug over Wi-Fi** instead of Wireless debuggin
 
 Battery SOC percentage is displayed at the top of the home screen. The battery icon changes to yellow, white, or green for charge levels less than or equal to 20%, greater than 20% and less than 80%, and 80% or greater respectively. Tap the percentage (or the gear next to it) to open [Details and settings](#details-and-settings).
 
-The area below the Battery SOC% shows the car's chosen nickname when the car isn't plugged in for charging. A status line ("Car asleep", a command in progress, an error) takes its place while there is one. The app can manage multiple Lucid vehicles on the same Lucid account - a small round button with two arrows appears to the left of that line; tap it to select a different vehicle.
+The area below the Battery SOC% shows the car's chosen nickname when the car isn't plugged in for charging. A status line ("Car asleep", a command in progress, an error) takes its place while there is one. When a door is open and the line has nothing else to say, it names the open doors in yellow, for example "Open: FL RR" for front left and rear right, in place of the nickname or the charging power. The app can manage multiple Lucid vehicles on the same Lucid account - a small round button with two arrows appears to the left of that line; tap it to select a different vehicle.
 
 If the car is plugged in, a lightning bolt indicator replaces the nickname, and charging power and remaining charging time are displayed. The charging power line turns blue for RangeXChange discharging, Silver for zero charging power (plugged in but not charging), and green for charging.
 
