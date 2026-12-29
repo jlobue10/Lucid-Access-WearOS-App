@@ -75,9 +75,13 @@ jobs:
           apk=app/build/outputs/apk/release/LucidAccess-release.apk
           test -s "$apk" || { echo "::error::No signed APK was built (is TEST_KEYSTORE_PASSWORD set?)"; exit 1; }
           build_tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          signer=$("$build_tools/apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
-          if [ "$signer" != "$EXPECTED_CERT_SHA256" ]; then
-            echo "::error::Signed with an unexpected key: $signer"
+          # The label before "certificate SHA-256 digest" differs between apksigner versions
+          # ("Signer #1", "Signer (minSdkVersion=..., maxSdkVersion=...)"): match on the rest.
+          certs=$("$build_tools/apksigner" verify --print-certs "$apk")
+          signers=$(printf '%s\n' "$certs" | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u)
+          if [ "$signers" != "$EXPECTED_CERT_SHA256" ]; then
+            echo "::error::Not signed with the test key alone."
+            printf '%s\n' "$certs" | grep -i "certificate" || true
             exit 1
           fi
           version=$("$build_tools/aapt2" dump badging "$apk" | sed -n "s/.* versionName='\([^']*\)'.*/\1/p" | head -1)
