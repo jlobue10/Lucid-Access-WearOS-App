@@ -21,9 +21,20 @@ internal fun statusText(message: String): String {
     val suffix = if (action == message) "" else "…"
     if (action.startsWith("Charge Limit ")) return stringResource(R.string.ready_level, action.removePrefix("Charge Limit ")) + suffix
     if (action.startsWith("Charge Rate ")) return stringResource(R.string.ready_rate, action.removePrefix("Charge Rate ")) + suffix
-    if (action.startsWith("Open: ")) return stringResource(R.string.ready_doors, action.removePrefix("Open: "))
+    if (action.startsWith("Open: ")) {
+        // Door positions (FL FR RL RR) are shown as they are; the frunk and the trunk have names.
+        val open = action.removePrefix("Open: ").split(", ").map {
+            when (it) {
+                "Frunk" -> stringResource(R.string.closure_frunk)
+                "Trunk" -> stringResource(R.string.closure_trunk)
+                else -> it
+            }
+        }
+        return stringResource(R.string.ready_doors, open.joinToString(", "))
+    }
     val key = when (action) {
         "Car asleep" -> R.string.status_car_asleep
+        "Status unknown" -> R.string.status_car_status_unknown
         "Reading car status" -> R.string.status_reading_car_status
         "Waking car" -> R.string.status_waking_car
         "Sending command" -> R.string.status_sending_command

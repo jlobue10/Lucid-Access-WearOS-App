@@ -153,7 +153,7 @@ sign-outs. Turn it off to resume updates.
 | :---: | :---: |
 | <img src="docs/screenshots/tile.png" width="230" alt="Tile: Gravity GT, 72%, 309 mi, Locked, time of the reading"> | <img src="docs/screenshots/tile-charging.png" width="230" alt="Tile while charging: 84%, 360 mi, Charging, green ring"> |
 
-- **Tile** ("Lucid battery"): battery level with a ring, range, charging state, lock state and the time of the reading. Tap it to open the app. Add it from the watch's tile list.
+- **Tile** ("Lucid battery"): battery level with a ring, range, charging state, lock state and the time of the reading. A locked car with a door, the frunk or the trunk open reads "Car open", not "Locked". Tap it to open the app. Add it from the watch's tile list.
 - **Complication** ("Car battery"): battery level as a gauge or as text, for watch faces that take a ranged-value or short-text complication. Add it when you customize a watch face.
 
 Both draw from the last car state the app has seen. When that is more than ten minutes old they ask Lucid's cloud for the car's latest report. The system redraws each of them about every 30 minutes, so with both in use that is at most about four requests an hour. For a car that has been silent for a while (parked and asleep, no cable in) a reading is kept for up to 30 minutes instead of ten, because its numbers do not change and each request costs battery. This never wakes the car, so a sleeping car shows the state it reported before it went to sleep, with the date when that was not today. Signing out clears what they show.
@@ -187,27 +187,27 @@ While the app is on screen it asks the cloud for the car's state:
 | Normally | every 3 seconds |
 | For 10 seconds after a command that the car confirms, and while the car is being woken | every second |
 | After Start Charging, until the car charges (at most 2 minutes) | every second |
-| App still visible but not in front (a system dialog over it), or the screen off | every 30 seconds |
+| App still visible but not in front (a system dialog over it), or the screen dimmed or off | every 30 seconds |
 | After Lucid's cloud says "too many requests" | every 15 seconds |
 | After repeated failures | 3, 6, 12, 24, then 30 seconds apart |
 
-It stops asking when the app is not on screen: there is no always-on (ambient) mode. A request that gets no answer is given up after 10 seconds.
+It stops asking when the app is no longer on screen. The app has no ambient mode of its own, but on Wear OS 6 and later the watch's always-on display keeps the app visible on a dimmed screen for a while before it returns to the watch face, and the system may run the app only now and then during that time. A dimmed or covered app therefore shows "Reading car status…" with its controls dimmed, and no ages in Details: a screen that is not being refreshed must not pass for the state of the car now. When you look again the app reads the car at once. A request that gets no answer is given up after 10 seconds.
 
 When a request fails, the app shows the error and freezes the controls until a new state arrives. When you come back to the app and the state it has is more than 15 seconds old, it shows "Reading car status…" and freezes the controls in the same way.
 
 ### Commands
 
-After a command the app waits for the car itself to report the new state (for example, doors unlocked). Flash and Honk change no state that the car reports, so they count as done once Lucid's cloud accepts them. Until then the status line names the command and the other controls are frozen. If the car has not reported the new state after 45 seconds, the app shows "not confirmed by car".
+After a command the app waits for the car itself to report the new state (for example, doors unlocked). Flash and Honk change no state that the car reports, so they count as done once Lucid's cloud accepts them. Until then the status line names the command and the other controls are frozen. If the car has not reported the new state after 45 seconds, the app shows "not confirmed by car". When the car confirms a Lock while a door, the frunk or the trunk is open, the status line names what is open ("Open: FL, Frunk") and the watch vibrates as for a failure: the car is locked, but not shut.
 
 A command has 20 seconds from the tap to leave the watch. If the network is too slow for that, the command is given up and shown as "failed: Not sent in time". It is never sent later.
 
 **A car that is being driven.** When the car reports a speed, a gear other than Park, or that it is switched on to drive without naming a gear, the watch shows "Car is moving" and does not send: unlock, open frunk, open trunk, open charge port, vent or close windows, flash, honk, climate off and defrost off. Locking, closing the frunk or trunk, turning climate or defrost on, seats and charging settings still work. The same commands are held back, with "No recent report", when the car's newest report says it is awake but is more than five minutes old and no new one arrives: the car may have driven off since. This is the app's own rule. Whether the car itself refuses these commands while moving is not known to this project.
 
-The watch vibrates when the car confirms a command, and with a different pattern when a command fails or the car never confirms it. A failed command's message stays on screen for about ten seconds.
+The watch vibrates when the car confirms a command, and with a different pattern when a command fails or the car never confirms it. A failed command's message stays on screen for about ten seconds. Only time with the screen on counts: a message that came up as you lowered your wrist is still there when you look again.
 
 ### Sleeping cars
 
-A sleeping car does not take commands. With **Wake car on open** on, the app wakes the car when you open it, and tries up to three times. After that, or with the setting off, the status line reads "Car asleep · tap to wake". Tapping it sends a wake request, and with the setting on the app may follow it with up to three more of its own. A car that is installing a software update is not woken automatically: the status line reads "Car updating · tap to wake".
+A sleeping car does not take commands. With **Wake car on open** on, the app wakes the car when you open it, and tries up to three times. After that, or with the setting off, the status line reads "Car asleep · tap to wake". Tapping it sends a wake request, and with the setting on the app may follow it with up to three more of its own. A car that is installing a software update is not woken automatically: the status line reads "Car updating · tap to wake". A car that reports no power state at all is not called asleep: the line reads "Status unknown · tap to wake", and the app tries to wake it like a sleeping car.
 
 ## Security
 

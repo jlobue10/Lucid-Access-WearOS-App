@@ -106,6 +106,7 @@
     <string name="failed">Fehler</string>
     <string name="unconfirmed">Unbestätigt</string>
     <string name="status_car_asleep">Auto schläft</string>
+    <string name="status_car_status_unknown">Status unbekannt</string>
     <string name="status_reading_car_status">Status wird gelesen…</string>
     <string name="status_waking_car">Aufwecken…</string>
     <string name="status_sending_command">Senden…</string>
@@ -240,6 +241,9 @@
     <string name="ready_rate">Ladestrom %1$s</string>
     <string name="ready_level">Ladelimit %1$s</string>
     <string name="ready_doors">Offen: %1$s</string>
+    <string name="closure_frunk">Frunk</string>
+    <string name="closure_trunk">Kofferraum</string>
+    <string name="ready_car_open">Auto offen</string>
     <string name="ready_now">gerade</string>
     <string name="ready_minutes">vor %1$d Min.</string>
     <string name="ready_hours">vor %1$d Std.</string>
@@ -251,7 +255,7 @@
     <string name="ready_off">aus</string>
     <string name="ready_unknown_frunk">Zustand des Frontkofferraums unbekannt</string>
     <string name="ready_unknown_trunk">Kofferraumstatus unbekannt</string>
-    <string name="ready_unknown_lock">Verriegelung unbekannt</string>
+    <string name="ready_unknown_lock">Verriegelung unbekannt, zum Verriegeln tippen</string>
     <string name="ready_busy">Anmeldung vorübergehend nicht verfügbar</string>
     <string name="ready_retry">Erneut versuchen</string>
 </resources>

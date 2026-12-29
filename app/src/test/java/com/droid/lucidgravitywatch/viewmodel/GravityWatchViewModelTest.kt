@@ -1738,7 +1738,8 @@ class GravityWatchViewModelTest {
             assertTrue(viewModel.uiState.value.areControlsLocked)
             advanceTimeBy(1L)
             runCurrent()
-            assertFalse(viewModel.uiState.value.areControlsLocked)
+            // The wait is over. (The screen is dimmed here, so it reads "Reading car status…".)
+            assertNull(viewModel.uiState.value.commandLockedReason)
             assertEquals("Opening Frunk not confirmed by car", viewModel.uiState.value.errorMessage)
         } finally {
             viewModel.suspendPolling()
@@ -3921,6 +3922,436 @@ class GravityWatchViewModelTest {
             } finally {
                 viewModel.suspendPolling()
             }
+        }
+    }
+
+    @Test
+    fun chargePortWithNoReading_isNotSentOpenOrClose() = runTest {
+        val repo = awakeUnlockableRepo().apply {
+            snapshot = snapshot.copy(chargePortState = DoorState.UNKNOWN)
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        advanceUntilIdle()
+        assertFalse(viewModel.uiState.value.areControlsLocked)
+
+        // The port would be taken for closed and "open" sent, to a port that may be open.
+        viewModel.toggleChargePort()
+        viewModel.setChargePortOpen(true)
+        viewModel.setChargePortOpen(false)
+        advanceUntilIdle()
+        assertEquals(0, repo.chargePortCommandCount)
+        assertFalse(viewModel.uiState.value.areControlsLocked)
+
+        // With a reading the same tap goes through.
+        repo.snapshot = repo.snapshot.copy(chargePortState = DoorState.CLOSED)
+        viewModel.refreshVehicles()
+        advanceUntilIdle()
+        viewModel.toggleChargePort()
+        advanceUntilIdle()
+        assertEquals(1, repo.chargePortCommandCount)
+    }
+
+    @Test
+    fun reportWithoutLockAndDoorReadings_doesNotConfirmACommand() = runTest {
+        val repo = awakeUnlockableRepo().apply {
+            snapshot = snapshot.copy(lockState = LockState.UNLOCKED)
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo) { testScheduler.currentTime }
+            .create(GravityWatchViewModel::class.java)
+        val feedback = mutableListOf<CommandFeedback>()
+        val collector = launch { viewModel.commandFeedback.collect { feedback += it } }
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+
+            val commands = listOf<Pair<String, () -> Unit>>(
+                "Locking doors" to { viewModel.setLock(LockState.LOCKED) },
+                "Opening Frunk" to { viewModel.setFrunkOpen(true) },
+                "Opening Rear Trunk" to { viewModel.setRearTrunkOpen(true) },
+                "Opening Charge Port" to { viewModel.setChargePortOpen(true) }
+            )
+            for ((label, send) in commands) {
+                // The car's reports leave the body section out: the lock and the doors in them
+                // are carried over from an earlier report, under a new report time.
+                repo.snapshot = repo.snapshot.copy(hasBodyReading = false)
+                send()
+                runCurrent()
+                advanceTimeBy(5_000)
+                runCurrent()
+                // The value matches what was asked, but the car has not said so in this report.
+                assertEquals(label, viewModel.uiState.value.awaitingVehicleStateLabel)
+                assertTrue(label, feedback.isEmpty())
+
+                // A report that does carry the section confirms it.
+                repo.snapshot = repo.snapshot.copy(hasBodyReading = true)
+                advanceTimeBy(3_000)
+                runCurrent()
+                assertNull(label, viewModel.uiState.value.awaitingVehicleStateLabel)
+                assertEquals(label, listOf(CommandFeedback.CONFIRMED), feedback)
+                assertEquals(CommandOutcome(label, CommandResult.CONFIRMED), viewModel.uiState.value.recentCommands.first())
+                feedback.clear()
+            }
+        } finally {
+            viewModel.suspendPolling()
+            collector.cancel()
+        }
+    }
+
+    @Test
+    fun doneVibration_comesWithTheCarsOwnConfirmation_orForFlashAndHonk_notForMereAcceptance() = runTest {
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(powerState = PowerState.CLOUD_1)
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
+        val feedback = mutableListOf<CommandFeedback>()
+        val collector = launch { viewModel.commandFeedback.collect { feedback += it } }
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+
+            // Battery preconditioning is done with once Lucid Cloud takes it: the watch does not
+            // wait for the car to report it. That is "accepted", and not the car's confirmation.
+            viewModel.toggleBatteryPreconditioning()
+            runCurrent()
+            assertNull(viewModel.uiState.value.awaitingVehicleStateLabel)
+            assertEquals(
+                CommandOutcome("Starting Battery Precon", CommandResult.ACCEPTED),
+                viewModel.uiState.value.recentCommands.first()
+            )
+            assertTrue(feedback.isEmpty())
+
+            // Flash and honk change nothing the car reports: accepted is all there is.
+            viewModel.honkHorn()
+            runCurrent()
+            assertEquals(listOf(CommandFeedback.CONFIRMED), feedback)
+            viewModel.flashLights()
+            runCurrent()
+            assertEquals(listOf(CommandFeedback.CONFIRMED, CommandFeedback.CONFIRMED), feedback)
+
+            // A command the car confirms by reporting the new state.
+            viewModel.setFrunkOpen(true)
+            runCurrent()
+            assertEquals(List(3) { CommandFeedback.CONFIRMED }, feedback)
+        } finally {
+            viewModel.suspendPolling()
+            collector.cancel()
+        }
+    }
+
+    @Test
+    fun carWithUnknownLockState_canBeLocked_butNeverUnlocked() = runTest {
+        val repo = awakeUnlockableRepo().apply {
+            snapshot = snapshot.copy(lockState = LockState.UNKNOWN)
+            deferCloudStateUpdateOnCommand = true
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo) { testScheduler.currentTime }
+            .create(GravityWatchViewModel::class.java)
+        val feedback = mutableListOf<CommandFeedback>()
+        val collector = launch { viewModel.commandFeedback.collect { feedback += it } }
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertFalse(viewModel.uiState.value.areControlsLocked)
+
+            // Unlocking a car that has not said whether it is locked: nothing is sent.
+            viewModel.setLock(LockState.UNLOCKED)
+            runCurrent()
+            assertTrue(repo.lockStatesSent.isEmpty())
+            assertFalse(viewModel.uiState.value.areControlsLocked)
+
+            // Locking it is sent, whichever way the button is wired (a toggle locks too).
+            viewModel.toggleLock()
+            runCurrent()
+            assertEquals(listOf(LockState.LOCKED), repo.lockStatesSent)
+            assertEquals("Locking doors", viewModel.uiState.value.awaitingVehicleStateLabel)
+
+            // Still unknown: not confirmed. Only the car reporting LOCKED confirms it.
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals("Locking doors", viewModel.uiState.value.awaitingVehicleStateLabel)
+            assertTrue(feedback.isEmpty())
+            repo.snapshot = repo.snapshot.copy(lockState = LockState.LOCKED)
+            advanceTimeBy(3_000)
+            runCurrent()
+            assertNull(viewModel.uiState.value.awaitingVehicleStateLabel)
+            assertEquals(listOf(CommandFeedback.CONFIRMED), feedback)
+            assertEquals(
+                CommandOutcome("Locking doors", CommandResult.CONFIRMED),
+                viewModel.uiState.value.recentCommands.first()
+            )
+        } finally {
+            viewModel.suspendPolling()
+            collector.cancel()
+        }
+    }
+
+    @Test
+    fun carThatReportsNoPowerState_isNotCalledAsleep_andCanStillBeWoken() = runTest {
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(powerState = PowerState.UNKNOWN)
+            wakeOnOpenPref = false
+            wakeHasNoEffect = true
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            advanceTimeBy(10_000L)
+            runCurrent()
+
+            // Nothing says the car sleeps: the line does not claim it, and the controls stay frozen.
+            assertEquals("Status unknown", viewModel.uiState.value.controlsLockedReason)
+            assertTrue(viewModel.uiState.value.canWakeManually)
+            assertEquals(0, repo.wakeCount)
+
+            // The tap-to-wake offer works as for a sleeping car.
+            viewModel.wakeVehicle()
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+            assertEquals("Waking car…", viewModel.uiState.value.controlsLockedReason)
+
+            // A car that does report a sleep state is still "asleep".
+            repo.snapshot = repo.snapshot.copy(powerState = PowerState.SLEEP)
+            advanceTimeBy(120_000L)
+            runCurrent()
+            assertEquals("Car asleep", viewModel.uiState.value.controlsLockedReason)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun carThatReportsNoPowerState_isWokenOnOpenLikeASleepingCar() = runTest {
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(powerState = PowerState.UNKNOWN)
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+            advanceTimeBy(5_000L)
+            runCurrent()
+            assertEquals(PowerState.CLOUD_1, viewModel.uiState.value.activeVehicle?.powerState)
+            assertNull(viewModel.uiState.value.controlsLockedReason)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun commandError_isStillThereWhenTheWearerLooksAgain_itsHoldCountsOnlyTimeOnScreen() = runTest {
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(powerState = PowerState.CLOUD_1)
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo) { testScheduler.currentTime }
+            .create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+
+            repo.nextHornError = LucidApiException(14, "unavailable")
+            viewModel.honkHorn()
+            runCurrent()
+            val message = "Honking horn not confirmed by car"
+            assertEquals(message, viewModel.uiState.value.errorMessage)
+
+            // On screen for four seconds, then the wrist goes down and the screen dims.
+            advanceTimeBy(4_000L)
+            runCurrent()
+            viewModel.setInteractivePowerState(false)
+
+            // A minute dimmed, well past the ten seconds: the slow polls succeed, the message stays.
+            val fetchesBefore = repo.fetchStateCount
+            advanceTimeBy(60_000L)
+            runCurrent()
+            assertTrue(repo.fetchStateCount > fetchesBefore)
+            assertEquals(message, viewModel.uiState.value.errorMessage)
+
+            // The watch goes back to its face for five minutes.
+            viewModel.suspendPolling()
+            advanceTimeBy(300_000L)
+            runCurrent()
+            assertEquals(message, viewModel.uiState.value.errorMessage)
+
+            // The wearer looks again: the car is read at once, and the message is there to be
+            // read for the six seconds that were left.
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertTrue(viewModel.uiState.value.hasFreshTelemetry)
+            assertEquals(message, viewModel.uiState.value.errorMessage)
+            advanceTimeBy(5_000L)
+            runCurrent()
+            assertEquals(message, viewModel.uiState.value.errorMessage)
+
+            // After that the next successful poll clears it, as before.
+            advanceTimeBy(1_000L + GravityWatchViewModel.IDLE_POLL_INTERVAL_MS)
+            runCurrent()
+            assertNull(viewModel.uiState.value.errorMessage)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun dimmedScreen_neverShowsOldStateAsCurrent_evenWhenNoTimerRan() = runTest {
+        val repo = awakeUnlockableRepo()
+        // The watch's uptime clock, moved by hand: it runs on while the app does not.
+        var now = 0L
+        val viewModel = GravityWatchViewModel.Factory(repo, elapsedRealtimeMs = { now })
+            .create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertNull(viewModel.uiState.value.controlsLockedReason)
+            assertEquals(LockState.LOCKED, viewModel.uiState.value.activeVehicle?.lockState)
+
+            // The screen dims (always-on display). From this moment what is drawn says it is not
+            // the car's state now: no timer has to fire for that.
+            viewModel.setInteractivePowerState(false)
+            assertEquals("Reading car status…", viewModel.uiState.value.controlsLockedReason)
+            assertTrue(viewModel.uiState.value.areControlsLocked)
+            assertFalse(viewModel.uiState.value.canWakeManually)
+
+            // Two hours pass in which Wear OS never runs the app: no poll, no expiry timer.
+            now += 2 * 3_600_000L
+            assertEquals("Reading car status…", viewModel.uiState.value.controlsLockedReason)
+
+            // The wearer looks again. Until the car has been read the old state stays marked,
+            // and no command goes out on it.
+            val honksBefore = repo.honkedHornCount
+            viewModel.setInteractivePowerState(true)
+            assertFalse(viewModel.uiState.value.hasFreshTelemetry)
+            assertEquals("Reading car status…", viewModel.uiState.value.controlsLockedReason)
+            viewModel.honkHorn()
+            assertEquals(honksBefore, repo.honkedHornCount)
+            runCurrent()
+            assertTrue(viewModel.uiState.value.hasFreshTelemetry)
+            assertNull(viewModel.uiState.value.controlsLockedReason)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun dimmedScreen_staysMarkedWhileSlowPollsSucceed_andIsCurrentAgainAtOnceWhenWatched() = runTest {
+        val repo = seatTestRepo()
+        val viewModel = GravityWatchViewModel.Factory(repo) { testScheduler.currentTime }
+            .create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertNull(viewModel.uiState.value.controlsLockedReason)
+
+            // A seat tap, and the wrist goes down before it is sent: it is sent all the same.
+            viewModel.tapSeat(ClimateSeat.DRIVER, SeatClimateKind.HEAT)
+            viewModel.setInteractivePowerState(false)
+            assertEquals("Reading car status…", viewModel.uiState.value.controlsLockedReason)
+            assertNull(viewModel.uiState.value.commandLockedReason)
+            advanceTimeBy(GravityWatchViewModel.SEAT_TAP_SETTLE_MS)
+            runCurrent()
+            assertEquals(SeatClimateMode.HIGH, repo.snapshot.driverSeatHeatMode)
+
+            // Dimmed for a while: the slow polls succeed and their state is kept, but the screen
+            // does not present it as the car's state now.
+            val fetchesBefore = repo.fetchStateCount
+            advanceTimeBy(95_000L)
+            runCurrent()
+            assertTrue(repo.fetchStateCount > fetchesBefore)
+            assertTrue(viewModel.uiState.value.hasFreshTelemetry)
+            assertNull(viewModel.uiState.value.awaitingVehicleStateLabel)
+            assertEquals("Reading car status…", viewModel.uiState.value.controlsLockedReason)
+
+            // Looked at again a few seconds after such a poll: the state is recent, and shown.
+            viewModel.setInteractivePowerState(true)
+            assertNull(viewModel.uiState.value.controlsLockedReason)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun lockConfirmedWhileADoorOrTheFrunkIsOpen_namesWhatIsOpen_insteadOfAPlainSuccess() = runTest {
+        val repo = awakeUnlockableRepo().apply {
+            snapshot = snapshot.copy(
+                lockState = LockState.UNLOCKED,
+                frontLeftDoor = DoorState.AJAR,
+                frunkState = DoorState.OPEN
+            )
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo) { testScheduler.currentTime }
+            .create(GravityWatchViewModel::class.java)
+        val feedback = mutableListOf<CommandFeedback>()
+        val collector = launch { viewModel.commandFeedback.collect { feedback += it } }
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+
+            // The car locks, and says so, with a door ajar and the frunk open.
+            viewModel.setLock(LockState.LOCKED)
+            runCurrent()
+            assertEquals(listOf(LockState.LOCKED), repo.lockStatesSent)
+            assertEquals(LockState.LOCKED, viewModel.uiState.value.activeVehicle?.lockState)
+            assertNull(viewModel.uiState.value.awaitingVehicleStateLabel)
+            // Not a plain success: what is open is named, with the vibration that asks for a look.
+            assertEquals("Open: FL, Frunk", viewModel.uiState.value.errorMessage)
+            assertEquals(listOf(CommandFeedback.FAILED), feedback)
+            // The lock command itself was confirmed, and is recorded as such.
+            assertEquals(
+                CommandOutcome("Locking doors", CommandResult.CONFIRMED),
+                viewModel.uiState.value.recentCommands.first()
+            )
+            // The notice outlives the polls that follow, like a command's error.
+            advanceTimeBy(5_000L)
+            runCurrent()
+            assertEquals("Open: FL, Frunk", viewModel.uiState.value.errorMessage)
+
+            // With everything shut a Lock is a plain success.
+            repo.snapshot = repo.snapshot.copy(
+                lockState = LockState.UNLOCKED,
+                frontLeftDoor = DoorState.CLOSED,
+                frunkState = DoorState.CLOSED
+            )
+            advanceTimeBy(15_000L)
+            runCurrent()
+            assertNull(viewModel.uiState.value.errorMessage)
+            feedback.clear()
+            viewModel.setLock(LockState.LOCKED)
+            runCurrent()
+            assertNull(viewModel.uiState.value.errorMessage)
+            assertEquals(listOf(CommandFeedback.CONFIRMED), feedback)
+
+            // Unlocking with a door open has nothing to add.
+            repo.snapshot = repo.snapshot.copy(frontLeftDoor = DoorState.OPEN)
+            advanceTimeBy(5_000L)
+            runCurrent()
+            feedback.clear()
+            viewModel.setLock(LockState.UNLOCKED)
+            runCurrent()
+            assertNull(viewModel.uiState.value.errorMessage)
+            assertEquals(listOf(CommandFeedback.CONFIRMED), feedback)
+        } finally {
+            viewModel.suspendPolling()
+            collector.cancel()
         }
     }
 }

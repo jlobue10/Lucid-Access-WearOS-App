@@ -1405,7 +1405,7 @@ class GravityWatchAppUiTest {
                 GravityWatchScreen(uiState = state, onSelectRegion = {}, onLogin = { _, _, _ -> })
             }
         }
-        listOf("Frunk state unknown", "Trunk state unknown", "Door lock state unknown").forEach {
+        listOf("Frunk state unknown", "Trunk state unknown").forEach {
             composeTestRule.onNodeWithContentDescription(it).assertIsDisplayed().assertIsNotEnabled()
         }
     }
@@ -1542,5 +1542,188 @@ class GravityWatchAppUiTest {
         car.value = car.value.copy(hvacPower = HvacPower.PRECONDITION)
         composeTestRule.onNodeWithTag("climate_power_toggle").performClick()
         assertEquals(listOf(false, false), climate)
+    }
+
+    @Test
+    fun aDoorOrChargeStateWithNoReading_isNotCalledClosedOrUnplugged() {
+        // Three doors closed and one that reports nothing: that is not "All closed".
+        assertEquals("--", describeDoors(sampleGravity.copy(rearRightDoor = DoorState.UNKNOWN)))
+        // An open door is named; nothing is claimed about the one with no reading.
+        assertEquals(
+            "Open: FL",
+            describeDoors(sampleGravity.copy(frontLeftDoor = DoorState.OPEN, rearRightDoor = DoorState.UNKNOWN))
+        )
+        assertEquals("All closed", describeDoors(sampleGravity))
+
+        assertEquals("--", chargingSummary(sampleGravity.copy(chargeState = ChargeState.UNKNOWN, chargeRateKw = 0.0)))
+        assertEquals(
+            "Unplugged",
+            chargingSummary(sampleGravity.copy(chargeState = ChargeState.NOT_CONNECTED, chargeRateKw = 0.0))
+        )
+    }
+
+    @Test
+    fun chargePortWithNoReading_isNotOfferedAsClosed() {
+        // An Air (powered port door) that has not said whether the port is open.
+        val vehicle = mutableStateOf(
+            sampleGravity.copy(
+                model = VehicleModel.AIR,
+                chargeState = ChargeState.NOT_CONNECTED,
+                chargeRateKw = 0.0,
+                chargePortState = DoorState.UNKNOWN
+            )
+        )
+        val portTargets = mutableListOf<Boolean>()
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = dashboardState(WatchPage.CHARGING, vehicle.value),
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onSetChargePortOpen = { portTargets += it }
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("charging_port_toggle").assertIsNotEnabled()
+        composeTestRule.onNodeWithContentDescription("Charge port state unknown").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("charging_port_toggle").performClick()
+        assertTrue(portTargets.isEmpty())
+
+        // Once the car says it is closed, the pill opens it.
+        vehicle.value = vehicle.value.copy(chargePortState = DoorState.CLOSED)
+        composeTestRule.onNodeWithTag("charging_port_toggle").assertIsEnabled().performClick()
+        assertEquals(listOf(true), portTargets)
+    }
+
+    @Test
+    fun lockButtonWithUnknownLockState_locksOnTap_andNeverAsksToUnlock() {
+        val car = mutableStateOf(sampleGravity.copy(lockState = LockState.UNKNOWN))
+        val lockTargets = mutableListOf<LockState>()
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = dashboardState(WatchPage.HOME, car.value),
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onSetLock = { lockTargets += it }
+                )
+            }
+        }
+        composeTestRule.onNodeWithContentDescription("Door lock state unknown - Tap to Lock")
+            .assertIsDisplayed().assertIsEnabled()
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").performClick()
+        composeTestRule.onNodeWithTag("confirmation_confirm_button").assertDoesNotExist()
+        assertEquals(listOf(LockState.LOCKED), lockTargets)
+
+        // Locking stays possible while the car is driven (as for an unlocked car)...
+        car.value = car.value.copy(
+            powerState = PowerState.DRIVE,
+            gearPosition = com.droid.lucidgravitywatch.model.GearPosition.DRIVE,
+            speedMps = 20.0
+        )
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsEnabled()
+        // ...and unlocking a driven car is still not offered.
+        car.value = car.value.copy(lockState = LockState.LOCKED)
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsNotEnabled()
+    }
+
+    @Test
+    fun carWithUnknownPowerState_isNotShownAsAsleep_andTheLineStillWakesIt() {
+        val silent = sampleGravity.copy(powerState = PowerState.UNKNOWN)
+        var wakeRequests = 0
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = dashboardState(WatchPage.HOME, silent),
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onWakeVehicle = { wakeRequests++ }
+                )
+            }
+        }
+        composeTestRule.onNodeWithText("Car asleep · tap to wake").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Status unknown · tap to wake").assertIsDisplayed().performClick()
+        assertEquals(1, wakeRequests)
+    }
+
+    @Test
+    fun dimmedScreen_saysReadingCarStatus_dimsTheControls_andShowsNoAges() {
+        val state = mutableStateOf(
+            dashboardState(WatchPage.HOME).copy(isInteractive = true, readAtElapsedMs = android.os.SystemClock.elapsedRealtime())
+        )
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(uiState = state.value, onSelectRegion = {}, onLogin = { _, _, _ -> })
+            }
+        }
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsEnabled()
+
+        // The screen dims with the state seconds old: it is no longer presented as current.
+        state.value = state.value.copy(isInteractive = false, isAmbient = true)
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Reading car status…")
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("overview_frunk_button").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("nav_climate_button").assertIsNotEnabled()
+
+        // Details gives no ages on a screen that is not refreshed.
+        state.value = state.value.copy(currentPage = WatchPage.SETTINGS)
+        composeTestRule.onNodeWithTag("read_age").performScrollTo().assertTextEquals("Cloud read", "Stale")
+        composeTestRule.onNodeWithTag("report_age").assertTextEquals("Report age", "--")
+
+        // Watched again: ages are back.
+        state.value = state.value.copy(isInteractive = true, isAmbient = false)
+        composeTestRule.onNodeWithTag("read_age").assertTextEquals("Cloud read", "0 s ago")
+    }
+
+    @Test
+    fun lockedCarWithSomethingOpen_saysSoWhereverItSaysLocked() {
+        assertEquals(null, sampleGravity.openClosuresText)
+        // No reading is not "open".
+        assertEquals(
+            null,
+            sampleGravity.copy(frontLeftDoor = DoorState.UNKNOWN, frunkState = DoorState.UNKNOWN).openClosuresText
+        )
+        assertEquals("Open: Trunk", sampleGravity.copy(rearTrunkState = DoorState.OPEN).openClosuresText)
+        val open = sampleGravity.copy(
+            lockState = LockState.LOCKED,
+            frontLeftDoor = DoorState.AJAR,
+            rearRightDoor = DoorState.OPEN,
+            frunkState = DoorState.OPEN,
+            rearTrunkState = DoorState.CLOSE_ERROR
+        )
+        assertEquals("Open: FL RR, Frunk, Trunk", open.openClosuresText)
+
+        // The tile has room for one word: not "Locked". The complication's spoken text has both.
+        val summary = com.droid.lucidgravitywatch.summary.VehicleSummary.from(open, nowMs = 1_792_113_000_000L)
+        assertTrue(summary.hasOpenClosure)
+        val shut = com.droid.lucidgravitywatch.summary.VehicleSummary.from(sampleGravity, nowMs = 1_792_113_000_000L)
+        assertTrue(!shut.hasOpenClosure)
+        assertTrue(summary.differsVisiblyFrom(shut.copy(batteryPercent = summary.batteryPercent, rangeKm = summary.rangeKm)))
+        fun tileLine(value: com.droid.lucidgravitywatch.summary.VehicleSummary) =
+            com.droid.lucidgravitywatch.tile.VehicleTileContent.from(value, true, true, java.util.Locale.US).footnote
+        assertTrue(tileLine(summary), tileLine(summary).startsWith("Car open · "))
+        assertTrue(tileLine(shut), tileLine(shut).startsWith("Locked · "))
+        assertTrue(
+            tileLine(summary.copy(lockState = LockState.UNLOCKED)),
+            tileLine(summary.copy(lockState = LockState.UNLOCKED)).startsWith("Unlocked · ")
+        )
+        val spoken = com.droid.lucidgravitywatch.complication.BatteryComplication.description(summary)
+        assertTrue(spoken, spoken.endsWith(", locked, car open"))
+
+        // The home screen: the notice after a Lock, and the lock button's spoken label.
+        val state = mutableStateOf(dashboardState(WatchPage.HOME, open).copy(errorMessage = open.openClosuresText))
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(uiState = state.value, onSelectRegion = {}, onLogin = { _, _, _ -> })
+            }
+        }
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Open: FL RR, Frunk, Trunk")
+        composeTestRule.onNodeWithContentDescription("Doors Locked - Tap to Unlock. Open: FL RR, Frunk, Trunk")
+            .assertIsDisplayed()
+
+        // Everything shut: "locked" stands alone again.
+        state.value = dashboardState(WatchPage.HOME, sampleGravity)
+        composeTestRule.onNodeWithContentDescription("Doors Locked - Tap to Unlock").assertIsDisplayed()
     }
 }
