@@ -1,0 +1,102 @@
+name: Test APK
+
+# For this fork only; not part of what is proposed to the original repository.
+#
+# Builds the release APK from main, signed with this fork's own test key, so the current state
+# can be installed on a watch while the pull requests wait upstream. The APK is kept as a
+# workflow artifact for 30 days: open the run under Actions and download "LucidAccess-test-apk",
+# or run `gh run download --repo <this fork> --name LucidAccess-test-apk`.
+#
+# The key is not the original app's key. A watch that has the app from another source (the
+# Play Store, another build) must have it uninstalled first, which also removes its sign-in.
+#
+# Needs two repository secrets:
+#   TEST_KEYSTORE_BASE64    the keystore file, base64 on one line
+#   TEST_KEYSTORE_PASSWORD  its password (store and key password are the same)
+#
+# The tests are not run here: the CI workflow runs them for the same push.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-apk
+  cancel-in-progress: true
+
+env:
+  # SHA-256 of the test key's certificate. A build signed with any other key cannot update an
+  # installed test build, so it is refused here instead of on the watch.
+  EXPECTED_CERT_SHA256: 237f8580119e6610dfea138c0ef37752afd513ef2a2666b23edf07ed69ba5c02
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+
+      - name: Put the test key in place
+        env:
+          KEYSTORE_BASE64: ${{ secrets.TEST_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::The secret TEST_KEYSTORE_BASE64 is not set."
+            exit 1
+          fi
+          mkdir -p app/keystore
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > app/keystore/release.jks
+
+      - name: Build the signed release APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.TEST_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.TEST_KEYSTORE_PASSWORD }}
+        run: ./gradlew --no-daemon assembleRelease
+
+      - name: Remove the test key
+        if: always()
+        run: rm -rf app/keystore
+
+      - name: Check the signature and name the APK
+        run: |
+          apk=app/build/outputs/apk/release/LucidAccess-release.apk
+          test -s "$apk" || { echo "::error::No signed APK was built (is TEST_KEYSTORE_PASSWORD set?)"; exit 1; }
+          build_tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          signer=$("$build_tools/apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          if [ "$signer" != "$EXPECTED_CERT_SHA256" ]; then
+            echo "::error::Signed with an unexpected key: $signer"
+            exit 1
+          fi
+          version=$("$build_tools/aapt2" dump badging "$apk" | sed -n "s/.* versionName='\([^']*\)'.*/\1/p" | head -1)
+          name="LucidAccess-$version-${GITHUB_SHA::7}.apk"
+          mkdir -p out
+          cp "$apk" "out/$name"
+          (cd out && sha256sum "$name" > "$name.sha256")
+          {
+            echo "### Test APK"
+            echo ""
+            echo "- File: \`$name\`"
+            echo "- Commit: \`$GITHUB_SHA\`"
+            echo "- SHA-256: \`$(cut -d' ' -f1 "out/$name.sha256")\`"
+            echo "- Install: \`adb install -r $name\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: LucidAccess-test-apk
+          path: out/
+          if-no-files-found: error
+          retention-days: 30
