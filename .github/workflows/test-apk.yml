@@ -4,8 +4,8 @@ name: Test APK
 #
 # Builds the release APK from main, signed with this fork's own test key, so the current state
 # can be installed on a watch while the pull requests wait upstream. The APK is kept as a
-# workflow artifact for 30 days: open the run under Actions and download "LucidAccess-test-apk",
-# or run `gh run download --repo <this fork> --name LucidAccess-test-apk`.
+# workflow artifact for 30 days: open the run under Actions and download "LucidAccess-test-apk".
+# The README has the steps, and a command that does the same.
 #
 # The key is not the original app's key. A watch that has the app from another source (the
 # Play Store, another build) must have it uninstalled first, which also removes its sign-in.

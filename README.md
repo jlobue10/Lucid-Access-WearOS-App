@@ -22,7 +22,11 @@ These are not the maintainer's releases. They are signed with this fork's own te
 
 - Open [Actions → Test APK](https://github.com/jlobue10/Lucid-Access-WearOS-App/actions/workflows/test-apk.yml), choose the newest run with a green tick, and download the artifact `LucidAccess-test-apk` at the bottom of the page. GitHub asks you to sign in for this, and keeps artifacts for 30 days.
 - Unzip it. It holds `LucidAccess-<version>-<commit>.apk` and a `.sha256` file with its checksum.
-- With the GitHub CLI the same is one command: `gh run download --repo jlobue10/Lucid-Access-WearOS-App --name LucidAccess-test-apk`
+- With the GitHub CLI the same is one command (PowerShell or bash). It asks for the newest successful run first, because `gh run download` without a run does not always pick the newest artifact:
+
+  ```
+  gh run download $(gh run list --repo jlobue10/Lucid-Access-WearOS-App --workflow test-apk.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId') --repo jlobue10/Lucid-Access-WearOS-App --name LucidAccess-test-apk
+  ```
 
 **2. Install it on the watch**
 
