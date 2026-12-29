@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -413,7 +414,7 @@ class GravityWatchAppUiTest {
 
     @Test
     fun vehicleSelector_shownWhenNoVehicleChosen_andSwapButtonOpensIt() {
-        val secondCar = sampleGravity.copy(vehicleId = "veh-air-pe", nickname = "PE GT", vin = "50EA1GBA5NA005210")
+        val secondCar = sampleGravity.copy(vehicleId = "veh-air-pe", nickname = "PE GT", vin = "50EA1GBA7RA000002")
         val uiState = mutableStateOf(
             GravityWatchUiState(
                 isAuthenticated = true,
@@ -444,7 +445,7 @@ class GravityWatchAppUiTest {
 
         // No vehicle chosen yet -> selector lists both cars, no Cancel
         composeTestRule.onNodeWithTag("vehicle_selector").assertIsDisplayed()
-        composeTestRule.onNodeWithText("VIN …005210", substring = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("VIN …000002", substring = true).assertIsDisplayed()
         composeTestRule.onNodeWithTag("vehicle_selector_cancel").assertDoesNotExist()
 
         composeTestRule.onNodeWithTag("vehicle_option_veh-air-pe").performClick()
@@ -1285,7 +1286,7 @@ class GravityWatchAppUiTest {
 
     @Test
     fun nickname_opensTheCarList_onlyWhenThereIsMoreThanOneCar() {
-        val secondCar = sampleGravity.copy(vehicleId = "veh-air-pe", nickname = "PE GT", vin = "50EA1GBA5NA005210")
+        val secondCar = sampleGravity.copy(vehicleId = "veh-air-pe", nickname = "PE GT", vin = "50EA1GBA7RA000002")
         val oneCar = dashboardState(
             WatchPage.HOME,
             sampleGravity.copy(chargeState = ChargeState.NOT_CONNECTED, chargeRateKw = 0.0)
@@ -1725,5 +1726,64 @@ class GravityWatchAppUiTest {
         // Everything shut: "locked" stands alone again.
         state.value = dashboardState(WatchPage.HOME, sampleGravity)
         composeTestRule.onNodeWithContentDescription("Doors Locked - Tap to Unlock").assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsPage_saysAtTheSwitch_whyTheLockRequirementStaysOn() {
+        val state = mutableStateOf(dashboardState(WatchPage.SETTINGS))
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(uiState = state.value, onSelectRegion = {}, onLogin = { _, _, _ -> })
+            }
+        }
+        composeTestRule.onNodeWithTag("settings_screen_lock").performScrollTo()
+            .assertTextContains("to unlock or open the car")
+
+        // The view model refused to turn it off. The page's status line is at the top, out of
+        // sight from here, so the row itself says what to do.
+        state.value = state.value.copy(
+            errorMessage = com.droid.lucidgravitywatch.viewmodel.GravityWatchViewModel.LOCK_SETTING_NEEDS_SIGN_IN_MESSAGE
+        )
+        composeTestRule.onNodeWithTag("settings_screen_lock").assertIsDisplayed()
+            .assertTextContains("Sign in again to turn this off")
+            .assertIsOn()
+
+        // Another error leaves the row as it is.
+        state.value = state.value.copy(errorMessage = "No internet")
+        composeTestRule.onNodeWithTag("settings_screen_lock").assertTextContains("to unlock or open the car")
+    }
+
+    @Test
+    fun lockRefusals_areShownInWords_onTheHomeScreen() {
+        val state = mutableStateOf(
+            dashboardState(WatchPage.HOME).copy(
+                errorMessage = com.droid.lucidgravitywatch.viewmodel.GravityWatchViewModel.SCREEN_LOCK_NOT_TRUSTED_MESSAGE
+            )
+        )
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(uiState = state.value, onSelectRegion = {}, onLogin = { _, _, _ -> })
+            }
+        }
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Watch lock is new. Sign in again.")
+    }
+
+    @Test
+    fun demoSession_isMarkedOnTheHomeScreen_andARealOneIsNot() {
+        val state = mutableStateOf(dashboardState(WatchPage.HOME))
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(uiState = state.value, onSelectRegion = {}, onLogin = { _, _, _ -> })
+            }
+        }
+        composeTestRule.onNodeWithTag("demo_marker").assertDoesNotExist()
+
+        state.value = state.value.copy(isDemoSession = true)
+        composeTestRule.onNodeWithTag("demo_marker").assertIsDisplayed().assertTextEquals("DEMO")
+
+        // It stays while the status line is in use.
+        state.value = state.value.copy(errorMessage = "No internet")
+        composeTestRule.onNodeWithTag("demo_marker").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("No internet")
     }
 }

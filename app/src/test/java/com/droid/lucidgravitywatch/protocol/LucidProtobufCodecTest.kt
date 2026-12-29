@@ -170,7 +170,7 @@ class LucidProtobufCodecTest {
             firstName = "A",
             lastName = "B",
             vehicleId = "veh-air",
-            vin = "50EA1GBA5NA005210",
+            vin = "50EA1GBA7RA000002",
             nickname = "PE GT",
             modelCode = 1,
             steeringHeaterLevelCode = 0, // the Air never reports a level
@@ -194,7 +194,7 @@ class LucidProtobufCodecTest {
             firstName = "A",
             lastName = "B",
             vehicleId = "veh-air",
-            vin = "50EA1GBA5NA005210",
+            vin = "50EA1GBA7RA000002",
             nickname = "PE GT",
             rearSeatHeatCode = 4, // SEAT_CLIMATE_MODE_MEDIUM
             rearHeatedSeatsAvailabilityCode = 2 // SECOND_ROW_HEATED_SEATS_AVAILABLE
@@ -239,7 +239,7 @@ class LucidProtobufCodecTest {
             firstName = "A",
             lastName = "B",
             vehicleId = "veh-air",
-            vin = "50EA1GBA5NA005210",
+            vin = "50EA1GBA7RA000002",
             nickname = "PE GT",
             passengerSeatVentCode = 5, // SEAT_CLIMATE_MODE_HIGH
             frontVentilationAvailabilityCode = 2 // FRONT_SEATS_VENTILATION_AVAILABLE
@@ -384,7 +384,7 @@ class LucidProtobufCodecTest {
         val known = LucidProtobufCodec.decodeGetUserVehiclesResponse(
             LucidProtobufCodec.buildGetUserVehiclesResponseBytesForTest(
                 vehicleId = "v-1",
-                vin = "50EA1GBA5NA005210",
+                vin = "50EA1GBA7RA000002",
                 nickname = "PE GT",
                 modelCode = 1,
                 powerCode = 1,
@@ -409,7 +409,7 @@ class LucidProtobufCodecTest {
         )
 
         assertEquals("PE GT", decoded.nickname)
-        assertEquals("50EA1GBA5NA005210", decoded.vin)
+        assertEquals("50EA1GBA7RA000002", decoded.vin)
         assertEquals(VehicleModel.AIR, decoded.model)
         assertEquals(PowerState.CLOUD_1, decoded.powerState)
         assertEquals(LockState.UNLOCKED, decoded.lockState)
@@ -908,5 +908,47 @@ class LucidProtobufCodecTest {
             assertTrue("position $code", oneOpen.windowsOpen)
         }
         assertEquals(open, windows(3, 5, 5, 5, 5).windowState)
+    }
+
+    @Test
+    fun vehicleLists_keepTheFirstSixtyFourCars_ofAReplyThatNamesMore() {
+        fun listOfOne(n: Int) = LucidProtobufCodec.buildGetUserVehiclesResponseBytesForTest(
+            vehicleId = "veh-$n",
+            vin = "50EA1GBA7RA000001",
+            nickname = "Car $n"
+        )
+        // A repeated field is its entries one after the other: 70 lists of one car are one list of 70.
+        val seventy = (1..70).fold(ByteArray(0)) { all, n -> all + listOfOne(n) }
+
+        val listed = LucidProtobufCodec.decodeGetUserVehiclesResponse(seventy)
+
+        assertEquals(LucidProtobufCodec.MAX_VEHICLES, listed.size)
+        assertEquals((1..64).map { "veh-$it" }, listed.map { it.vehicleId })
+        // A list of exactly 64 is complete.
+        val sixtyFour = (1..64).fold(ByteArray(0)) { all, n -> all + listOfOne(n) }
+        assertEquals(64, LucidProtobufCodec.decodeGetUserVehiclesResponse(sixtyFour).size)
+
+        val login = LucidProtobufCodec.buildLoginResponseBytesForTest(
+            uid = "uid-1",
+            idToken = "token",
+            refreshToken = "refresh",
+            gigyaJwt = "jwt",
+            expiryTimeSec = 0,
+            email = "owner@lucidmotors.com",
+            firstName = "A",
+            lastName = "B",
+            vehicleId = "veh-1",
+            vin = "50EA1GBA7RA000001",
+            nickname = "Car 1"
+        )
+        val moreCars = (2..70).fold(ByteArray(0)) { all, n ->
+            val car = LucidProtobufCodec.parseRawFields(listOfOne(n)).bytesList.getValue(1).single()
+            all + LucidProtobufCodec.ProtoWriter().apply { writeBytesField(4, car) }.toByteArray()
+        }
+
+        val signedIn = LucidProtobufCodec.decodeLoginResponse(login + moreCars, LucidRegion.US)
+
+        assertEquals("token", signedIn.session.idToken)
+        assertEquals((1..64).map { "veh-$it" }, signedIn.vehicles.map { it.vehicleId })
     }
 }
