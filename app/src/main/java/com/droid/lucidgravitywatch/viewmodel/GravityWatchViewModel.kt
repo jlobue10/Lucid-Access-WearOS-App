@@ -168,9 +168,24 @@ data class GravityWatchUiState(
     val needsVehicleSelection: Boolean
         get() = isAuthenticated && hasMultipleVehicles && (isSelectingVehicle || activeVehicle == null)
 
-    /** The active car reports an awake state, or is evidently online because its reports keep arriving. */
+    /**
+     * The active car's newest report is old and no new ones are arriving: whatever that report
+     * says of the car (awake, parked, locked) was true then, and says nothing about now.
+     */
+    val isVehicleSilent: Boolean
+        get() = isReportOld && !hasLiveReports
+
+    /**
+     * The active car is evidently online because its reports keep arriving, or its newest report
+     * is recent and says it is awake.
+     *
+     * An awake state in an old report does not count. A car can fall asleep without a last report
+     * that says so, and the awake state it reported before then stays in Lucid Cloud for as long
+     * as it sleeps. Taken at its word, that car was never woken (only a car that is not reachable
+     * is) and so never reported again: "No recent report", for good.
+     */
     val isVehicleReachable: Boolean
-        get() = activeVehicle?.powerState?.isAwake == true || hasLiveReports
+        get() = hasLiveReports || (activeVehicle?.powerState?.isAwake == true && !isReportOld)
 
     /**
      * Why vehicle controls are frozen, or null when the car is awake and its status is known.
@@ -203,6 +218,9 @@ data class GravityWatchUiState(
                     isWakingVehicle -> "Waking car…"
                     vehicle.powerState == PowerState.SLEEP_UPDATE -> "Car updating"
                     vehicle.powerState.isSleeping -> "Car asleep"
+                    // The car has gone silent after a report that did not say "asleep". It is
+                    // woken like a sleeping car, and the line can be tapped to wake it.
+                    isReportOld -> GravityWatchViewModel.NO_RECENT_REPORT_MESSAGE
                     // No power state in the report, or one this app does not know: that is not
                     // "asleep". The line can be tapped to wake the car all the same.
                     else -> "Status unknown"
@@ -218,18 +236,21 @@ data class GravityWatchUiState(
      * Why the commands that are dangerous on a moving car (unlock, open the frunk, the trunk or
      * the charge port, move the windows, honk, flash) are refused although the other controls
      * work: the car is being driven, or it has gone silent and may be. Null when they may be sent.
+     *
+     * A silent car also has every control frozen ([controlsLockedReason]) until it reports again;
+     * the check is kept here as well, so that these commands never depend on that alone.
      */
     val drivingHazardReason: String?
         get() {
             val vehicle = activeVehicle ?: return null
             return when {
                 vehicle.isInMotion -> GravityWatchViewModel.CAR_MOVING_MESSAGE
-                isReportOld && !hasLiveReports -> GravityWatchViewModel.NO_RECENT_REPORT_MESSAGE
+                isVehicleSilent -> GravityWatchViewModel.NO_RECENT_REPORT_MESSAGE
                 else -> null
             }
         }
 
-    /** The car is asleep (or says nothing of its power state) and nothing is trying to wake it: the user can ask for a wake-up. */
+    /** The car is asleep, silent, or says nothing of its power state, and nothing is trying to wake it: the user can ask for a wake-up. */
     val canWakeManually: Boolean
         get() = activeVehicle != null && awaitingVehicleStateLabel == null && !isCommandPending &&
             hasFreshTelemetry && !isAmbient && !isVehicleReachable && !isWakingVehicle
@@ -957,7 +978,8 @@ class GravityWatchViewModel(
             }
             val liveReports = polledVehicle?.let { reports.observe(it.vehicleId, it.lastUpdatedMs) } ?: false
             val reportOld = polledVehicle != null && isReportOld(polledVehicle)
-            val reachable = polledVehicle?.powerState?.isAwake == true || liveReports
+            // An awake state in an old report is not a car that can be reached (see isVehicleReachable).
+            val reachable = liveReports || (polledVehicle?.powerState?.isAwake == true && !reportOld)
             val now = elapsedRealtimeMs()
             lastFetchSuccessAtMs = now
             if (readsList) lastListSuccessAtMs = now
@@ -1188,7 +1210,9 @@ class GravityWatchViewModel(
     }
 
     private fun wakeIfAsleep(vehicle: GravityVehicleSnapshot) {
-        if (vehicle.powerState.isAwake || _uiState.value.hasLiveReports) return
+        // A car that went silent after an awake report is woken like one that reported "asleep":
+        // it most likely is, and a wake-up is what makes it report again either way.
+        if (_uiState.value.hasLiveReports || (vehicle.powerState.isAwake && !isReportOld(vehicle))) return
         if (vehicle.powerState == PowerState.SLEEP_UPDATE) {
             // The car is installing software: leave it alone. The user can still tap to wake it,
             // and a wake-up they asked for keeps its "Waking car…" until that attempt is over.
@@ -1222,7 +1246,10 @@ class GravityWatchViewModel(
         val reachableWhenSent = _uiState.value.isVehicleReachable
         _uiState.update { it.copy(isWakingVehicle = true) }
         wakeJob = viewModelScope.launch {
-            AppLog.i(TAG) { "Car is ${vehicle.powerState.displayName}; sending WakeupVehicle" }
+            AppLog.i(TAG) {
+                val silent = if (isReportOld(vehicle)) ", last report is old" else ""
+                "Car is ${vehicle.powerState.displayName}$silent; sending WakeupVehicle"
+            }
             var holdMs = WAKE_RETRY_INTERVAL_MS
             try {
                 repository.wakeVehicle(vehicle)
@@ -1438,6 +1465,7 @@ class GravityWatchViewModel(
                         isDemoSession = repository.isDemoSession(),
                         isWakeSettling = wakeSettle.isSettling,
                         hasFreshTelemetry = true,
+                        isReportOld = preferredVehicle != null && isReportOld(preferredVehicle),
                         readAtElapsedMs = lastFetchSuccessAtMs,
                         statusBanner = if (vehicles.isEmpty()) {
                             "Signed in, but no vehicles were found on this Lucid account."
@@ -1556,6 +1584,7 @@ class GravityWatchViewModel(
             it.copy(
                 vehicles = it.vehicles.replacing(shown),
                 isWakeSettling = wakeSettle.isSettling,
+                isReportOld = if (switched) isReportOld(shown) else it.isReportOld,
                 selectedVehicleId = vehicleId, isSelectingVehicle = false, errorMessage = null,
                 readAtElapsedMs = lastFetchSuccessAtMs
             )
@@ -1571,9 +1600,9 @@ class GravityWatchViewModel(
     }
 
     /**
-     * Returns the active vehicle if commands may be sent to it, or null (and logs why) while the
-     * controls are frozen because the car is asleep, its status is unknown, or a previous command
-     * has not been confirmed yet.
+     * Whether the car's newest report is older than [REPORT_SILENT_AFTER_MS] by the watch's
+     * clock. Such a car is silent unless its reports are seen arriving all the same (a watch
+     * clock that is wrong): see [GravityWatchUiState.isVehicleSilent].
      */
     private fun isReportOld(vehicle: GravityVehicleSnapshot): Boolean {
         val now = wallClockMs?.invoke() ?: return false
@@ -1601,6 +1630,11 @@ class GravityWatchViewModel(
         return false
     }
 
+    /**
+     * Returns the active vehicle if commands may be sent to it, or null (and logs why) while the
+     * controls are frozen because the car is asleep or silent, its status is unknown, or a
+     * previous command has not been confirmed yet.
+     */
     private fun controllableVehicle(action: String): GravityVehicleSnapshot? {
         markTelemetryStaleIfOld()
         val state = _uiState.value

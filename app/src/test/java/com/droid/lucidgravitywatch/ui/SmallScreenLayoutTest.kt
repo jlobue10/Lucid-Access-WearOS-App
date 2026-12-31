@@ -231,6 +231,17 @@ class SmallScreenLayoutTest {
     }
 
     @Test
+    fun home_theSilentCarWakeLineIsWhole_withLargeText() {
+        show(state(WatchPage.HOME).copy(isReportOld = true, wakeOnOpen = false), fontScale = 1.24f)
+
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("No recent report · tap to wake")
+        val text = composeTestRule.onNodeWithTag("vehicle_status_text").getUnclippedBoundsInRoot()
+        val button = composeTestRule.onNodeWithTag("primary_lock_toggle_button").getUnclippedBoundsInRoot()
+        assertFalse("the line is cut", isCut("vehicle_status_text"))
+        assertTrue("line ends at ${text.bottom}, the buttons start at ${button.top}", text.bottom <= button.top)
+    }
+
+    @Test
     fun climate_theTargetIsNeverCutToAnotherNumber() {
         show(state(WatchPage.CLIMATE), fontScale = 1.24f)
 
