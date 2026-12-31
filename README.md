@@ -12,6 +12,50 @@ The app connects to the car through Lucid's cloud, so it works when both the car
 
 The pictures on this page are drawn from the app's own screens with a made-up car. See [Redrawing the pictures](#redrawing-the-pictures).
 
+## Test builds from this fork
+
+This fork's `main` is the original app plus the changes proposed to it that are still open as pull requests in the original repository. Every push to `main` is built into an APK, so the current state can be tried on a watch before those changes are merged there.
+
+These are not the maintainer's releases. They are signed with this fork's own test key, and nobody has tested them on a car before you do. The [Disclaimer](#disclaimer) applies.
+
+**1. Get the APK**
+
+- Open [Actions → Test APK](https://github.com/jlobue10/Lucid-Access-WearOS-App/actions/workflows/test-apk.yml), choose the newest run with a green tick, and download the artifact `LucidAccess-test-apk` at the bottom of the page. GitHub asks you to sign in for this, and keeps artifacts for 30 days.
+- Unzip it. It holds `LucidAccess-<version>-<commit>.apk` and a `.sha256` file with its checksum.
+- With the GitHub CLI the same is one command (PowerShell or bash). It asks for the newest successful run first, because `gh run download` without a run does not always pick the newest artifact:
+
+  ```
+  gh run download $(gh run list --repo jlobue10/Lucid-Access-WearOS-App --workflow test-apk.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId') --repo jlobue10/Lucid-Access-WearOS-App --name LucidAccess-test-apk
+  ```
+
+**2. Install it on the watch**
+
+A build that is not from Google Play is installed with `adb` over Wi-Fi; a watch has no way to open an APK file by itself. On Windows, `winget install Google.PlatformTools` installs `adb`.
+
+1. On the watch, open Settings → System → About → Versions and tap **Build number** seven times. (On a Galaxy Watch: Settings → About watch → Software information → **Software version**.)
+2. In Settings → Developer options, turn on **ADB debugging** and **Wireless debugging**. The watch and the computer must be on the same Wi-Fi network.
+3. In Wireless debugging, tap **Pair new device**. The watch shows an address, a port and a six-digit code. On the computer:
+
+   ```
+   adb pair <address>:<pairing port>
+   ```
+
+   and type the code.
+4. Go back one screen. The watch shows its address with a different port. Connect and install:
+
+   ```
+   adb connect <address>:<port>
+   adb install -r LucidAccess-<version>-<commit>.apk
+   ```
+
+5. Turn Wireless debugging off again. It costs battery and leaves the watch open to the network.
+
+An older watch (Wear OS 3) has **Debug over Wi-Fi** instead of Wireless debugging: turn it on, run `adb connect <address>:5555` and accept the prompt on the watch.
+
+**If the app is already on the watch from somewhere else** (Google Play, another build), remove it first with `adb uninstall com.droid.wearoslucidwatch`. Android refuses to replace an app with one signed by a different key. Removing it also removes its sign-in. Later test builds from this fork install over each other and keep the sign-in.
+
+**Without `adb`?** Not for these builds. The only way onto a watch without `adb` is Google Play, and this fork has no Play listing.
+
 ## Contents
 
 - [Home screen](#home-screen)
